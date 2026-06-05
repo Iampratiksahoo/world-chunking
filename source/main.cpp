@@ -1,7 +1,11 @@
 #include <cmath>
 #include <cstdio>
 
-#include <glad/gl.h>
+#if defined(__APPLE__)
+#define GL_SILENCE_DEPRECATION
+#endif
+#define GL_GLEXT_PROTOTYPES
+#define GLFW_INCLUDE_GLCOREARB
 #include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -26,11 +30,6 @@ void framebuffer_size_callback(GLFWwindow*, int width, int height)
     glViewport(0, 0, width, height);
 }
 
-GLADapiproc load_gl_function(const char* name)
-{
-    return reinterpret_cast<GLADapiproc>(glfwGetProcAddress(name));
-}
-
 }
 
 int main()
@@ -46,7 +45,7 @@ int main()
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
-    GLFWwindow* window = glfwCreateWindow(kInitialWidth, kInitialHeight, "CMake OpenGL Bootstrap", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(kInitialWidth, kInitialHeight, "World Chunking", nullptr, nullptr);
     if (window == nullptr)
     {
         glfwTerminate();
@@ -56,14 +55,6 @@ int main()
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1);
     glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
-
-    if (!gladLoadGL(load_gl_function))
-    {
-        std::fprintf(stderr, "Failed to initialize GLAD.\n");
-        glfwDestroyWindow(window);
-        glfwTerminate();
-        return 1;
-    }
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();

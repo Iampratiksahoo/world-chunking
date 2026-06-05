@@ -1,26 +1,19 @@
 # Build output
 build/
 build-*/
-cmake-build-*/
 out/
 bin/
 
-# CMake generated files
-CMakeCache.txt
-CMakeFiles/
-cmake_install.cmake
-compile_commands.json
-CTestTestfile.cmake
-Testing/
-
-# Third-party generated/downloaded artifacts
-external/
+# Third-party dependency build scratch
+external/src/
+external/build/
 
 # Native binaries and libraries
 *.exe
 *.dll
 *.lib
 *.a
+!external/lib/**/*.a
 *.so
 *.dylib
 *.obj
