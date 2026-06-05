@@ -6,8 +6,56 @@ EXTERNAL_DIR="${ROOT_DIR}/external"
 INCLUDE_DIR="${EXTERNAL_DIR}/include"
 BUILD_DIR="${ROOT_DIR}/build"
 
-CXX="${CXX:-clang++}"
 APP_NAME="${APP_NAME:-world-chunking}"
+
+find_tool() {
+    local tool
+
+    for tool in "$@"; do
+        if command -v "$tool" >/dev/null 2>&1; then
+            command -v "$tool"
+            return 0
+        fi
+    done
+
+    return 1
+}
+
+add_common_windows_tool_paths() {
+    local candidate
+
+    for candidate in \
+        "/c/Program Files/LLVM/bin" \
+        "/c/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/Llvm/bin" \
+        "/c/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/Llvm/x64/bin" \
+        /c/msys64/clang64/bin \
+        /c/msys64/mingw64/bin \
+        /c/msys64/ucrt64/bin; do
+        if [[ -d "$candidate" ]]; then
+            export PATH="${candidate}:${PATH}"
+        fi
+    done
+}
+
+select_cxx() {
+    if [[ -n "${CXX:-}" ]]; then
+        echo "$CXX"
+        return 0
+    fi
+
+    if [[ "$TARGET_OS" == "windows" ]]; then
+        find_tool g++ clang++ c++ || true
+    else
+        find_tool clang++ g++ c++ || true
+    fi
+}
+
+require_cxx() {
+    if [[ -z "$CXX" ]]; then
+        echo "Missing required tool: C++ compiler (g++, clang++, or c++)" >&2
+        exit 1
+    fi
+}
 
 detect_target() {
     local os
@@ -43,28 +91,62 @@ TARGET_OS="${TARGET%%-*}"
 LIB_DIR="${EXTERNAL_DIR}/lib/${TARGET}"
 
 if [[ "$TARGET_OS" == "windows" ]]; then
+    add_common_windows_tool_paths
+fi
+
+CXX="$(select_cxx)"
+require_cxx
+
+if [[ "$TARGET_OS" == "windows" ]]; then
     APP_BIN="${BUILD_DIR}/${TARGET}/${APP_NAME}.exe"
 else
     APP_BIN="${BUILD_DIR}/${TARGET}/${APP_NAME}"
 fi
 
+has_file() {
+    local path="$1"
+    [[ -f "$path" ]]
+}
+
 require_file() {
     local path="$1"
 
-    if [[ ! -f "$path" ]]; then
-        echo "Missing required file: ${path}" >&2
-        echo "Run ./scripts/bootstrap_external.sh on that target platform to create it." >&2
+    has_file "$path" || {
+        echo "Missing required file after bootstrap: ${path}" >&2
         exit 1
-    fi
+    }
 }
 
-require_file "${INCLUDE_DIR}/GLFW/glfw3.h"
-require_file "${INCLUDE_DIR}/glm/glm.hpp"
-require_file "${INCLUDE_DIR}/imgui.h"
-require_file "${INCLUDE_DIR}/imgui_impl_glfw.h"
-require_file "${INCLUDE_DIR}/imgui_impl_opengl3.h"
-require_file "${LIB_DIR}/libglfw3.a"
-require_file "${LIB_DIR}/libimgui.a"
+ensure_dependencies() {
+    local missing=0
+    local required_files=(
+        "${INCLUDE_DIR}/GLFW/glfw3.h"
+        "${INCLUDE_DIR}/glm/glm.hpp"
+        "${INCLUDE_DIR}/imgui.h"
+        "${INCLUDE_DIR}/imgui_impl_glfw.h"
+        "${INCLUDE_DIR}/imgui_impl_opengl3.h"
+        "${LIB_DIR}/libglfw3.a"
+        "${LIB_DIR}/libimgui.a"
+    )
+
+    for path in "${required_files[@]}"; do
+        if ! has_file "$path"; then
+            missing=1
+            break
+        fi
+    done
+
+    if [[ "$missing" -eq 1 ]]; then
+        echo "External dependencies are missing for ${TARGET}; bootstrapping..."
+        TARGET="$TARGET" CXX="$CXX" "${ROOT_DIR}/scripts/bootstrap_external.sh"
+    fi
+
+    for path in "${required_files[@]}"; do
+        require_file "$path"
+    done
+}
+
+ensure_dependencies
 
 compile_args=(
     -std=c++20
@@ -100,6 +182,7 @@ case "$TARGET_OS" in
         )
         ;;
     windows)
+        compile_args+=(-D_CRT_SECURE_NO_WARNINGS -Wno-language-extension-token)
         link_args=(
             -lopengl32
             -lgdi32

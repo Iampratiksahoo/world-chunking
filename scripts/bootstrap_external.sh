@@ -8,8 +8,47 @@ INCLUDE_DIR="${EXTERNAL_DIR}/include"
 GLFW_VERSION="3.4"
 GLM_VERSION="1.0.1"
 IMGUI_VERSION="1.91.9b"
+GLCOREARB_URL="https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/main/api/GL/glcorearb.h"
+KHRPLATFORM_URL="https://raw.githubusercontent.com/KhronosGroup/EGL-Registry/main/api/KHR/khrplatform.h"
 
-CXX="${CXX:-clang++}"
+find_tool() {
+    local tool
+
+    for tool in "$@"; do
+        if command -v "$tool" >/dev/null 2>&1; then
+            command -v "$tool"
+            return 0
+        fi
+    done
+
+    return 1
+}
+
+add_common_windows_tool_paths() {
+    local candidate
+
+    for candidate in \
+        "/c/Program Files/LLVM/bin" \
+        "/c/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/Llvm/bin" \
+        "/c/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/Llvm/x64/bin" \
+        /c/msys64/clang64/bin \
+        /c/msys64/mingw64/bin \
+        /c/msys64/ucrt64/bin; do
+        if [[ -d "$candidate" ]]; then
+            export PATH="${candidate}:${PATH}"
+        fi
+    done
+}
+
+require_tool() {
+    local name="$1"
+    local value="$2"
+
+    if [[ -z "$value" ]]; then
+        echo "Missing required tool: ${name}" >&2
+        exit 1
+    fi
+}
 
 detect_target() {
     local os
@@ -40,6 +79,19 @@ detect_target() {
     echo "${os}-${arch}"
 }
 
+select_cxx() {
+    if [[ -n "${CXX:-}" ]]; then
+        echo "$CXX"
+        return 0
+    fi
+
+    if [[ "$TARGET_OS" == "windows" ]]; then
+        find_tool g++ clang++ c++ || true
+    else
+        find_tool clang++ g++ c++ || true
+    fi
+}
+
 download() {
     local url="$1"
     local output="$2"
@@ -58,14 +110,20 @@ compile_archive() {
     local objects=("$@")
 
     mkdir -p "$(dirname "$lib")"
-    ar rcs "$lib" "${objects[@]}"
+    "$AR" rcs "$lib" "${objects[@]}"
 }
 
 copy_headers() {
-    rm -rf "${INCLUDE_DIR}/GLFW" "${INCLUDE_DIR}/glm" "${INCLUDE_DIR}/backends"
-    mkdir -p "${INCLUDE_DIR}" "${INCLUDE_DIR}/backends"
+    rm -rf "${INCLUDE_DIR}/GL" "${INCLUDE_DIR}/GLFW" "${INCLUDE_DIR}/KHR" "${INCLUDE_DIR}/glm" "${INCLUDE_DIR}/backends"
+    mkdir -p "${INCLUDE_DIR}" "${INCLUDE_DIR}/GL" "${INCLUDE_DIR}/KHR" "${INCLUDE_DIR}/backends"
 
     cp -R "${GLFW_SRC}/include/GLFW" "${INCLUDE_DIR}/"
+    if [[ -f "${GLFW_SRC}/deps/GL/glcorearb.h" ]]; then
+        cp "${GLFW_SRC}/deps/GL/glcorearb.h" "${INCLUDE_DIR}/GL/"
+    else
+        download "$GLCOREARB_URL" "${INCLUDE_DIR}/GL/glcorearb.h"
+    fi
+    download "$KHRPLATFORM_URL" "${INCLUDE_DIR}/KHR/khrplatform.h"
     cp -R "${GLM_SRC}/glm" "${INCLUDE_DIR}/"
 
     cp "${IMGUI_SRC}/imconfig.h" "${INCLUDE_DIR}/"
@@ -140,7 +198,7 @@ build_glfw() {
             )
             ;;
         windows)
-            cflags+=(-D_GLFW_WIN32)
+            cflags+=(-D_GLFW_WIN32 -D_CRT_SECURE_NO_WARNINGS)
             c_sources+=(
                 win32_init.c
                 win32_joystick.c
@@ -195,6 +253,10 @@ build_imgui() {
     )
     local objects=()
 
+    if [[ "$TARGET_OS" == "windows" ]]; then
+        cxxflags+=(-D_CRT_SECURE_NO_WARNINGS)
+    fi
+
     rm -rf "$out_dir"
     mkdir -p "$out_dir"
 
@@ -216,6 +278,16 @@ CACHE_DIR="${CACHE_DIR:-${TMPDIR:-/tmp}/world-chunking-deps}"
 ARCHIVE_DIR="${CACHE_DIR}/archives"
 WORK_DIR="${CACHE_DIR}/work/${TARGET}"
 BUILD_WORK_DIR="${CACHE_DIR}/build/${TARGET}"
+
+if [[ "$TARGET_OS" == "windows" ]]; then
+    add_common_windows_tool_paths
+fi
+
+CXX="$(select_cxx)"
+AR="${AR:-$(find_tool llvm-ar ar || true)}"
+
+require_tool "C++ compiler (g++, clang++, or c++)" "$CXX"
+require_tool "archiver (llvm-ar or ar)" "$AR"
 
 mkdir -p "$ARCHIVE_DIR" "$WORK_DIR" "$BUILD_WORK_DIR" "$LIB_DIR"
 
